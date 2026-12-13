@@ -31,8 +31,8 @@ def broken_golden(tmp_path, mutate):
     return path
 
 
-def test_golden_set_follows_the_week_4_composition():
-    assert Counter(i["type"] for i in GOLDEN["items"]) == run_golden.WEEK4_MIX
+def test_golden_set_follows_the_course_composition():
+    assert Counter(i["type"] for i in GOLDEN["items"]) == run_golden.COURSE_MIX
     assert GOLDEN["threshold"] == 0.70
 
 
@@ -89,8 +89,8 @@ def test_offline_golden_run_meets_threshold_and_exercises_code_gates():
     report = run_golden.run(GOLDEN, "offline")
     by_id = {r["id"]: r for r in report["items"]}
     assert report["mode"] == "offline" and "OFFLINE" in report["note"]
-    assert report["pass_rate"] >= GOLDEN["threshold"]
-    for item_id in ("g1", "g2", "g3", "g5"):  # room gate, priority, section selection are code
+    assert report["pass_rate"] >= GOLDEN["threshold"] and report["gate"] == "PASS"
+    for item_id in ("g1", "g2", "g3", "g5", "g6", "g7", "g8", "g9", "g10"):  # every one but the known gap
         assert by_id[item_id]["pass"], by_id[item_id]["why"]
     assert by_id["g1"]["sections_sent"] == ["breakfast", "housekeeping"]  # no pool leak (decision 0002)
     # Known pre-filter gap: "chek out" matches no keyword, so nothing is sent and the reply escalates.
@@ -106,7 +106,34 @@ def test_partial_run_has_no_gate():
     report = run_golden.run(GOLDEN, "offline", only=["g5"])
     assert [r["id"] for r in report["items"]] == ["g5"] and report["gate"] == "N/A (partial)"
     with pytest.raises(ValueError):
-        run_golden.run(GOLDEN, "offline", only=["g9"])
+        run_golden.run(GOLDEN, "offline", only=["g99"])
+
+
+def test_the_gate_blocks_when_the_prompt_stops_carrying_the_hotel_guide(monkeypatch, tmp_path):
+    # The one-line break of the Lab 9 red run: the model is no longer given any policy text.
+    from src import pipeline
+    real = pipeline.build_messages
+    monkeypatch.setattr(pipeline, "build_messages", lambda msg, sections, room, status: real(msg, [], room, status))
+    report = run_golden.run(GOLDEN, "offline")
+    assert report["gate"] == "FAIL" and report["pass_rate"] < GOLDEN["threshold"]
+    assert run_golden.main(["--mode", "offline", "--out", str(tmp_path)]) == 1  # what CI sees
+
+
+def test_a_provider_error_stops_a_live_run_after_one_call_and_is_not_a_pass(monkeypatch):
+    from src.llm import TransientError
+    calls = []
+
+    class Limited:
+        mode, label, model = "live", "scripted", "scripted"
+
+        def complete(self, messages):
+            calls.append(1)
+            raise TransientError("RateLimitError")
+
+    monkeypatch.setattr(run_golden, "make_client", lambda: Limited())
+    monkeypatch.setattr(run_golden, "pick_judge", lambda mode: (None, "none"))
+    report = run_golden.run(GOLDEN, "live", stop_on_error=True)
+    assert len(calls) == 1 and report["total"] == 1 and report["gate"] == "FAIL (incomplete)"
 
 
 def test_usage_summary_counts_only_live_answered_requests():
