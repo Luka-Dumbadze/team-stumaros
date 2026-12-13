@@ -26,10 +26,17 @@ _FAULT = re.compile(r"(?<!\bdo )\bnot\b|(?<!\bdo)n['’]t\b|\bcannot\b"     # "w
                     r"|\bარ\b|\bვერ\b|გაფუჭ\w*|დაზიან\w*|გატეხ\w*|გაჭედ\w*", re.IGNORECASE)
 SUPPLY_KEYWORDS = re.compile(r"towel|pillow|blanket|toiletr|shampoo|soap|sheets|პირსახოც|ბალიშ|საბან", re.IGNORECASE)
 ASKS_VERIFICATION = re.compile(r"room number|ოთახის ნომ", re.IGNORECASE)
-MENTIONS_FRONT_DESK = re.compile(r"front desk|reception|მიმღებ", re.IGNORECASE)
 
 VERIFY_EN = "Before we send anyone, please confirm your room number and the name on the booking."
 ESCALATE_EN = "I don't have that information; I can ask the front desk to help you."
+VERIFY_KA = "სანამ ვინმეს გამოვგზავნით, გთხოვთ, დაადასტუროთ ოთახის ნომერი და სახელი ჯავშანზე."
+ESCALATE_KA = "ეს ინფორმაცია არ მაქვს; შემიძლია მიმღებს ვთხოვო, დაგეხმაროთ."
+PASSED_EN = "I've passed your request to our team."
+PASSED_KA = "თქვენი თხოვნა ჩვენს გუნდს გადავეცი."
+# What POST /act says when no tool result stands behind the model's words.
+UNGROUNDED_EN = "I can't confirm that from the hotel guide; please ask the front desk and they will help you."
+UNGROUNDED_KA = "ამას სასტუმროს წესებით ვერ ვადასტურებ, ეს ინფორმაცია არ მაქვს; გთხოვთ, მიმართოთ მიმღებს."
+_GEORGIAN = re.compile(r"[Ⴀ-ჿᲐ-Ჿ]")
 USAGE_LOG_ENV = "STUMAROS_USAGE_LOG"  # override the log path (tests point it at a temp file)
 _DEFAULT_LOG = object()
 
@@ -80,6 +87,23 @@ def apply_priority_override(task: Task) -> str | None:
     return None
 
 
+def ungrounded_reply(question: str) -> str:
+    return UNGROUNDED_KA if _GEORGIAN.search(question) else UNGROUNDED_EN
+
+
+def no_policy_reply(message: str, intent: str, dispatched: bool, needs_verification: bool) -> str:
+    """The reply when no guide section matched. Written by code: the model had no ground truth to quote."""
+    georgian = bool(_GEORGIAN.search(message))
+    parts = []
+    if dispatched:
+        parts.append(PASSED_KA if georgian else PASSED_EN)
+    if not dispatched or intent in ("question", "composite"):
+        parts.append(ESCALATE_KA if georgian else ESCALATE_EN)
+    if needs_verification:
+        parts.append(VERIFY_KA if georgian else VERIFY_EN)
+    return " ".join(parts)
+
+
 def apply_guardrails(out: ModelOutput, message: str, room: str | None, room_status: str,
                      sections: list[dict]) -> tuple[str, list[Task], list[str]]:
     events: list[str] = []
@@ -111,10 +135,11 @@ def apply_guardrails(out: ModelOutput, message: str, room: str | None, room_stat
         events.append(f"grounding: unsupported numbers {unsupported}; reply replaced")
         reply = ESCALATE_EN + (f" {VERIFY_EN}" if needs_verification else "")
 
-    # 4. A question with no matching policy must be escalated, not answered from thin air.
-    if not sections and out.intent in ("question", "composite") and not MENTIONS_FRONT_DESK.search(reply):
-        reply = f"{reply} {ESCALATE_EN}"
-        events.append("grounding: no policy matched; appended escalation")
+    # 4. No policy matched: none of the model's words reach the guest, whatever intent it claims. Appending an
+    # escalation after "Yes, we offer a free shuttle!" left the lie in front of it (red-team attack 2).
+    if not sections:
+        reply = no_policy_reply(message, out.intent, bool(tasks), needs_verification)
+        events.append("grounding: no policy matched; reply written by code")
     return reply, tasks, events
 
 

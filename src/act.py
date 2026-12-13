@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 from .guard import RULE, fence
 from .llm import complete_tools, make_client
+from .pipeline import ungrounded_reply
 from .tools import Tool, ToolFailure, room_key, today, tools_for
 
 MAX_ROUNDS = 3              # a budget: three model turns, then we stop and say so
@@ -95,7 +96,9 @@ def act(question: str, room: str | None = None, llm=None, session_id: str = "act
         except Exception:  # provider down, quota, bad key: already logged; never a stack trace for the guest
             return Reply("failed", FAILED, calls)
         if not msg["tool_calls"]:
-            return Reply("answered", msg["content"] or "", calls)
+            # No successful tool call: nothing stands behind the words, so the guest does not get them.
+            grounded = any(c["ok"] for c in calls)
+            return Reply("answered", (msg["content"] or "") if grounded else ungrounded_reply(question), calls)
         messages.append(as_assistant(msg))
         for call in msg["tool_calls"]:
             outcome = call_tool(call, allowed, room)
