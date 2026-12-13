@@ -42,7 +42,7 @@ data/     mock guide + stays       docs/     spec, review, decisions   hw1/     
 | What we measure | Result | Where |
 |---|---|---|
 | Unit tests | 53 passing locally; CI added Week 4, no run on `main` yet | `tests/`, `.github/workflows/ci.yml` |
-| Golden set | 4/5 offline (0.80, threshold 0.70); live **not yet measured** (provider outage 2026-11-24) | [`evals/results/`](evals/results/README.md) |
+| Golden set | 9/10 offline (0.90, threshold 0.70), gated in CI; live **not yet measured** | [`evals/results/`](evals/results/README.md), [audit](docs/audit.md) |
 | Cost per request | $0.00068 median (463 / 89 tokens) | HW1 live usage; `logs/usage.jsonl` from the next live run |
 | p95 latency | 8.36 s, against a 3 s target: **fails** | `hw1/Luka-Dumbadze/golden.md` |
 
