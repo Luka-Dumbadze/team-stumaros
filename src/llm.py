@@ -73,7 +73,7 @@ def build_messages(message: str, sections: list[dict], room: str | None, room_st
     payload = {
         "guest_message": message,
         "room": {"number": room, "status": room_status},
-        "policy_sections": [{"id": s["id"], "text": s["text"]} for s in sections],
+        "policy_sections": [],
     }
     return [
         {"role": "system", "content": SYSTEM_PROMPT},
