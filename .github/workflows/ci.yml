@@ -9,4 +9,13 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt
+      # Lab 9 gate, before pytest so a red run shows the FAIL lines. It lives in the job named `test`, which the
+      # `main` ruleset requires, so a pass rate below the threshold blocks the merge.
+      # With no repository secret it runs offline (mock model, code gates). With GEMINI_API_KEY or
+      # OPENROUTER_API_KEY set as secrets, pull requests run it live; pushes stay offline to save quota.
+      - name: golden set gate
+        run: python evals/run_golden.py --stop-on-error --out "$RUNNER_TEMP/golden"
+        env:
+          GEMINI_API_KEY: ${{ github.event_name == 'pull_request' && secrets.GEMINI_API_KEY || '' }}
+          OPENROUTER_API_KEY: ${{ github.event_name == 'pull_request' && secrets.OPENROUTER_API_KEY || '' }}
       - run: pytest -q tests

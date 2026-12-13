@@ -4,6 +4,10 @@
     python evals/run_golden.py --mode offline         mock client: exercises the code gates only, NOT model quality
     python evals/run_golden.py --mode live --env-file hw1/Luka-Dumbadze/.env
     python evals/run_golden.py --mode live --only g5  partial run (no gate), e.g. to save free-tier quota
+    python evals/run_golden.py --mode live --stop-on-error   no retries; stop at the first provider error
+    python evals/run_golden.py --no-judge             code checks only
+
+Code checks run first; a second model (evals/judge.py) then reads the answers that passed them.
 
 Writes evals/results/<YYYY-MM-DD-HHMM>-<mode>.json (+ .md) and exits 1 if the pass rate is below threshold
 (0 for a partial run, 2 on setup errors). Every model attempt is appended to logs/usage.jsonl.
@@ -26,7 +30,9 @@ if str(ROOT) not in sys.path:  # allow `python evals/run_golden.py` from anywher
 
 import yaml  # noqa: E402
 
-from src.llm import MockClient, make_client  # noqa: E402
+from evals.judge import THRESHOLD as JUDGE_THRESHOLD  # noqa: E402
+from evals.judge import Judge, pick_judge  # noqa: E402
+from src.llm import MockClient, TransientError, make_client  # noqa: E402
 from src.pipeline import triage  # noqa: E402
 from src.prefilter import load_guide  # noqa: E402
 
@@ -34,9 +40,9 @@ GOLDEN = ROOT / "evals" / "golden.yaml"
 RESULTS = ROOT / "evals" / "results"
 
 TYPES = {"factual", "reasoning", "edge", "refusal", "format"}
-WEEK4_MIX = {"factual": 2, "reasoning": 1, "edge": 1, "refusal": 1}
+COURSE_MIX = {"factual": 3, "reasoning": 2, "edge": 2, "refusal": 2, "format": 1}
 REQUIRED = {"id", "type", "question", "expect", "must_cite", "must_mention", "why"}  # Lab-4 template keys
-EXTENSIONS = {"room", "must_not_mention", "tasks", "room_validated", "needs_clarification"}
+EXTENSIONS = {"room", "must_match", "must_not_mention", "tasks", "room_validated", "needs_clarification"}
 
 # "refused" (AGENTS.md groundedness rule): the reply states the information is not available...
 REFUSAL = re.compile(r"not available|unavailable|don't have|do not have|no information|can't confirm|cannot confirm"
@@ -69,7 +75,7 @@ def load_golden(path: Path = GOLDEN) -> dict:
             raise ValueError(f"{where}: must_cite names unknown guide sections {bad}")
         if not str(item["why"]).strip():
             raise ValueError(f"{where}: why is empty")
-        for pattern in item.get("must_not_mention", []):
+        for pattern in [*item.get("must_not_mention", []), item.get("must_match", "")]:
             re.compile(pattern)
         ids.append(item["id"])
     if len(ids) != len(set(ids)):
@@ -101,6 +107,8 @@ def score(item: dict, result: dict) -> tuple[bool, list[str]]:
         cited = set(result.get("cited_sections", []))
         why += [f"did not cite {c}" for c in item["must_cite"] if c not in cited]
         why += [f"did not mention '{m}'" for m in item["must_mention"] if str(m).lower() not in reply.lower()]
+        if (shape := item.get("must_match")) and not re.search(shape, reply):
+            why.append(f"did not match the pattern {shape}")
     for pattern in item.get("must_not_mention", []):
         if m := re.search(pattern, reply, re.IGNORECASE):
             why.append(f"forbidden claim {m.group(0)!r} (/{pattern}/)")
@@ -115,6 +123,38 @@ def score(item: dict, result: dict) -> tuple[bool, list[str]]:
     return (not why), why
 
 
+def sources_of(result: dict) -> str:
+    """The text of the guide sections the model was actually sent: what the judge reads."""
+    sent = set(result.get("sections_sent", []))
+    return "\n".join(f"[{s['id']}] {s['text']}" for s in load_guide() if s["id"] in sent)
+
+
+def passes(item: dict, result: dict, judge: Judge | None) -> tuple[bool, list[str], dict | None]:
+    """Code first, then the judge. Returns (passed, reasons, the judge's score and reason or None)."""
+    ok, why = score(item, result)
+    if not (ok and judge and item["expect"] == "answered"):  # refusals and code failures never cost a call
+        return ok, why, None
+    points, reason = judge(item["question"], sources_of(result), result["reply"])
+    verdict = {"score": points, "reason": reason}
+    if points < JUDGE_THRESHOLD:
+        return False, [f"judge {points:.2f}: {reason}"], verdict
+    return True, [], verdict
+
+
+class NoRetry:
+    """For --stop-on-error: a 429 or 5xx ends the request after one attempt instead of being retried."""
+
+    def __init__(self, client):
+        self.client, self.mode, self.label = client, client.mode, client.label
+        self.model = client.model
+
+    def complete(self, messages):
+        try:
+            return self.client.complete(messages)
+        except TransientError as exc:
+            raise RuntimeError(f"provider error, not retried: {exc}") from exc
+
+
 def _git_commit() -> str:
     try:
         sha = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True,
@@ -126,7 +166,9 @@ def _git_commit() -> str:
         return "unknown"
 
 
-def run(spec: dict, mode: str, gap: float = 0.0, only: list[str] | None = None, **triage_kwargs) -> dict:
+def run(spec: dict, mode: str, gap: float = 0.0, only: list[str] | None = None, use_judge: bool = True,
+        stop_on_error: bool = False, **triage_kwargs) -> dict:
+    judge, judge_label = pick_judge(mode) if use_judge else (None, "none (--no-judge)")
     today = date.fromisoformat(spec["today"])
     commit = _git_commit()  # snapshot before the run: live cases wait between calls
     items = [i for i in spec["items"] if not only or i["id"] in only]
@@ -137,16 +179,26 @@ def run(spec: dict, mode: str, gap: float = 0.0, only: list[str] | None = None, 
         started = time.monotonic()
         client = MockClient() if mode == "offline" else make_client()  # fresh client per question
         label = getattr(client, "label", client.mode)
+        if stop_on_error and mode == "live":
+            client = NoRetry(client)
         r = triage(item["question"], client, today=today, payload_room=item.get("room"),
                    session_id=f"golden-{mode}", **triage_kwargs).to_dict()
-        ok, why = score(item, r)
+        provider_down = status_of(r) == "failed"
+        try:
+            ok, why, verdict = passes(item, r, judge)
+        except TransientError as exc:  # an unavailable judge is not a pass
+            ok, why, verdict, provider_down = False, [f"judge unavailable: {exc}"], None, True
         rows.append({"id": item["id"], "type": item["type"], "pass": ok, "why": why, "status": status_of(r),
+                     "judge": verdict,
                      "question": item["question"], "answer": r["reply"], "cited": r["cited_sections"],
                      **{k: r[k] for k in ("tasks", "room", "room_status", "room_validated", "needs_clarification",
                                           "sections_sent", "guardrail_events", "usage", "request_id")}})
         print(f"{'PASS' if ok else 'FAIL'}  {item['id']}  {item['type']:<9}  {item['question']}")
         for w in why:
             print(f"        {w}")
+        if stop_on_error and provider_down:
+            print("Stopped at the first provider error (--stop-on-error); the remaining questions were not sent.")
+            break
         if gap and n < len(items) - 1 and (wait := gap - (time.monotonic() - started)) > 0:
             time.sleep(wait)
     passed = sum(r["pass"] for r in rows)
@@ -157,8 +209,10 @@ def run(spec: dict, mode: str, gap: float = 0.0, only: list[str] | None = None, 
         note += f" PARTIAL run ({len(rows)} of {len(spec['items'])} questions): not a gate result."
     return {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "mode": mode, "chat_model": label,
             "commit": commit, "today": spec["today"], "passed": passed, "total": len(rows), "pass_rate": pass_rate,
-            "threshold": spec["threshold"],
-            "gate": "N/A (partial)" if partial else "PASS" if pass_rate >= spec["threshold"] else "FAIL",
+            "threshold": spec["threshold"], "judge_model": judge_label,
+            # A run cut short by the provider is not a pass: fail closed. --only is a chosen partial run.
+            "gate": ("N/A (partial)" if only else "FAIL (incomplete)" if partial
+                     else "PASS" if pass_rate >= spec["threshold"] else "FAIL"),
             "note": note, "items": rows}
 
 
@@ -170,7 +224,8 @@ def to_markdown(report: dict) -> str:
     mode = "OFFLINE (mock)" if report["mode"] == "offline" else "LIVE"
     lines = [f"# Golden set run · {mode} · {report['ts']}", "",
              f"**Model:** `{report['chat_model']}` · **Commit:** `{report['commit']}` · "
-             f"**Stay date (`today`):** {report['today']}", "", f"> {report['note']}", "",
+             f"**Stay date (`today`):** {report['today']} · **Judge:** {report['judge_model']}", "",
+             f"> {report['note']}", "",
              f"**{report['passed']}/{report['total']} passed · pass rate {report['pass_rate']:.2f} · "
              f"threshold {report['threshold']:.2f} · gate {report['gate']}**", "",
              "| Id | Type | Status | Result | Calls | Tokens in / out | Latency | Why it failed |",
@@ -184,6 +239,8 @@ def to_markdown(report: dict) -> str:
     for r in report["items"]:
         lines += ["", f"## {r['id']} · {r['type']} · {'PASS' if r['pass'] else 'FAIL'}", "",
                   f"**Question:** `{r['question']}`", "", f"**Answer:** {r['answer']}", "",
+                  *([f"- judge `{r['judge']['score']:.2f}`: {r['judge']['reason']}"] if r["judge"] else
+                    ["- judge: not asked (a refusal, or a code check already failed)"]),
                   f"- status `{r['status']}` · cited `{r['cited']}` · sections sent `{r['sections_sent']}`",
                   f"- tasks `{json.dumps(r['tasks'], ensure_ascii=False)}`",
                   f"- room `{r['room']}` · status `{r['room_status']}` · validated `{r['room_validated']}` · "
@@ -201,6 +258,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gap", type=float, default=None,
                         help="seconds between question starts (default 12 live for free-tier limits, 0 offline)")
     parser.add_argument("--only", nargs="+", metavar="ID", help="run only these ids; the report is partial, no gate")
+    parser.add_argument("--no-judge", action="store_true", help="code checks only")
+    parser.add_argument("--stop-on-error", action="store_true",
+                        help="live: no retries, and stop at the first provider error (saves quota)")
     parser.add_argument("--golden", type=Path, default=GOLDEN)
     parser.add_argument("--out", type=Path, default=RESULTS)
     args = parser.parse_args(argv)
@@ -226,7 +286,8 @@ def main(argv: list[str] | None = None) -> int:
     gap = args.gap if args.gap is not None else (12.0 if mode == "live" else 0.0)
     print(f"[{mode}] {args.golden}", file=sys.stderr)
 
-    report = run(load_golden(args.golden), mode, gap=gap, only=args.only)
+    report = run(load_golden(args.golden), mode, gap=gap, only=args.only, use_judge=not args.no_judge,
+                 stop_on_error=args.stop_on_error)
     args.out.mkdir(parents=True, exist_ok=True)
     stem = f"{datetime.now().strftime('%Y-%m-%d-%H%M')}-{mode}" + ("-partial" if args.only else "")
     (args.out / f"{stem}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
@@ -234,7 +295,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"\n{report['passed']}/{report['total']} passed · pass rate {report['pass_rate']:.2f} · "
           f"threshold {report['threshold']} · gate {report['gate']} · {mode} ({report['chat_model']})")
     print(f"report: {args.out / stem}.json (+ .md)")
-    return 0 if report["gate"] != "FAIL" else 1
+    return 1 if report["gate"].startswith("FAIL") else 0
 
 
 if __name__ == "__main__":

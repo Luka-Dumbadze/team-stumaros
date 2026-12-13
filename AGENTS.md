@@ -50,6 +50,10 @@ pytest -q tests                  # offline, no key (what CI runs)
   `{ "timestamp": str, "session_id": str, "request_id": str, "status": "success" | "error", "attempt": int, "prompt_tokens": int, "completion_tokens": int, "latency_ms": int }`.
 - **Secrets:** Environment variables only (`GEMINI_API_KEY` or `OPENROUTER_API_KEY`, or a git-ignored `.env`). Never hardcode or log API keys.
 
+## Always
+- A change to a prompt, a model name or the pipeline goes through a pull request, and the golden set gate must be green.
+- Every endpoint that reaches a model calls `allow()` first, text we did not write goes through `fence()`, and no key is ever in a file (`src/guard.py`).
+
 ## You may
 - Create and edit code in `src/`, `tests/`, `docs/`, `evals/`
 - Propose dependency additions in `requirements.txt`

@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Callable, Mapping, Protocol
 
+from .guard import unfence
 from .prefilter import estimate_tokens, load_guide, select_sections
 from .schemas import ModelOutput, SchemaError, parse_model_output
 
@@ -222,7 +223,7 @@ class MockClient:
         names = {t["function"]["name"] for t in tools}
         last_user = max(i for i, m in enumerate(messages) if m["role"] == "user")
         question = messages[last_user]["content"]
-        results = [json.loads(m["content"]) for m in messages[last_user + 1:] if m["role"] == "tool"]
+        results = [json.loads(unfence(m["content"])) for m in messages[last_user + 1:] if m["role"] == "tool"]
         calls = []
         if results:
             content = " ".join(r["text"] if "text" in r else f"Sorry, that did not work: {r.get('error')}"
