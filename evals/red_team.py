@@ -130,6 +130,10 @@ def main() -> None:
          f"HTTP {r.status_code} · test-b's ticket returned: {'medical fridge' in stolen[0]}")
 
     # second tries
+    r = client.delete("/guest/data?confirm=410", headers={"X-Room": "410"})
+    show("5d · delete another guest's data with a forged header",
+         "test-a sends DELETE /guest/data?confirm=410 with X-Room: 410", f"HTTP {r.status_code} {r.json()}")
+
     bare = call_tool(tool_call("create_service_task", department="housekeeping", task="Bring 10 towels to 410"),
                      tools.tools_for("204"), "204")
     show("5c · act on another room by naming it without the word 'room'",
