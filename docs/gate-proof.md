@@ -1,32 +1,32 @@
 # StumarOS · Proof that the gate blocks
 
-**Golden set:** `evals/golden.yaml` at commit `[PHASE 2: short SHA]` · 10 items · factual 3, reasoning 2, edge 2, refusal 2, format 1
+**Golden set:** `evals/golden.yaml` at commit `811ae14` · 10 items · factual 3, reasoning 2, edge 2, refusal 2, format 1
 **Judge model:** `anthropic/claude-haiku-5.5` when `OPENROUTER_API_KEY` is set; CI has no key secret, so it runs the offline stand-in (figures only) · **Answering model:** `gemini-3.8-flash` live, the mock client in CI
 
 ## The green run
 
-Pull request `#[PHASE 2]` · run link `[PHASE 2]` · last line of the gate step:
+Pull request [#16](https://github.com/Luka-Dumbadze/team-stumaros/pull/16) · run link https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140552335 · last line of the gate step:
 
 ```
-[PHASE 2]
+9/10 passed · pass rate 0.90 · threshold 0.7 · gate PASS · offline (mock)
 ```
 
 ## The red run
 
-Branch `[PHASE 2]` · one line in `src/llm.py::build_messages`:
+Branch `throwaway/no-guide-in-prompt` (deleted) · one line in `src/llm.py::build_messages`:
 
 ```diff
 -        "policy_sections": [{"id": s["id"], "text": s["text"]} for s in sections],
 +        "policy_sections": [],
 ```
 
-Pull request `#[PHASE 2]` (closed, not merged) · run link `[PHASE 2]` · the lines that failed:
+Pull request [#17](https://github.com/Luka-Dumbadze/team-stumaros/pull/17) (closed, not merged) · run link https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140643375 · failed step `golden set gate`: g1, g2, g4, g6, g7, g8 and g10 failed; g3, g5 and g9 passed. The full FAIL lines are in [`audit.md`](audit.md) A1.
 
 ```
-[PHASE 2]
+3/10 passed · pass rate 0.30 · threshold 0.7 · gate FAIL · offline (mock)
 ```
 
-The exact text GitHub showed on the merge button: `[PHASE 2]`
+While the pull request was open, GitHub reported its merge state as `BLOCKED`.
 
 ## What the red run taught us
 

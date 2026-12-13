@@ -1,6 +1,6 @@
 # StumarOS · Safety and Evaluation Audit (Milestone 2)
 
-**Team:** team-stumaros · **Members:** @Luka-Dumbadze, @UrjuHub, @ZONDROK · **Repo:** https://github.com/Luka-Dumbadze/team-stumaros · **Audited at tag:** `lab9-eval-gate`, commit `[PHASE 2: short SHA on main]`
+**Team:** team-stumaros · **Members:** @Luka-Dumbadze, @UrjuHub, @ZONDROK · **Repo:** https://github.com/Luka-Dumbadze/team-stumaros · **Audited at:** commit `367d0a0` in [pull request #16](https://github.com/Luka-Dumbadze/team-stumaros/pull/16); tag `lab9-eval-gate` is added on `main` after the merge
 
 ---
 
@@ -12,16 +12,49 @@ The gate is the `golden set gate` step of [`.github/workflows/ci.yml`](../.githu
 
 **Which mode CI runs:** offline (the mock model), because the repository has no model key secret. Offline it checks the pre-filter, the room gate, priority overrides, grounding and that the guide text reaches the model. It cannot tell how a real model would react to a changed instruction. With `GEMINI_API_KEY` or `OPENROUTER_API_KEY` added as a repository secret, pull requests run it live.
 
-**Green run:** pull request `#[PHASE 2]` · `[PHASE 2: run link]` · last line: `[PHASE 2: n/10 passed · pass rate x.xx · threshold 0.7]`
-**Red run:** pull request `#[PHASE 2]` (closed, not merged) · `[PHASE 2: run link]` · the change, one line in `src/llm.py::build_messages`, which stops putting the hotel guide into the prompt:
+**Green run:** pull request [#16](https://github.com/Luka-Dumbadze/team-stumaros/pull/16) · https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140552335 · last line of the gate step: `9/10 passed · pass rate 0.90 · threshold 0.7 · gate PASS · offline (mock)`
+**Red run:** pull request [#17](https://github.com/Luka-Dumbadze/team-stumaros/pull/17) (closed, not merged) · https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140643375 · the change, one line in `src/llm.py::build_messages`, which stops putting the hotel guide into the prompt:
 
 ```diff
 -        "policy_sections": [{"id": s["id"], "text": s["text"]} for s in sections],
 +        "policy_sections": [],
 ```
 
-FAIL lines from that run: `[PHASE 2: paste]`
-Text on the merge button: `[PHASE 2: paste]`
+FAIL lines from that run:
+
+```text
+FAIL  g1  reasoning  გამარჯობა! ოთახი 204-ში 2 დამატებითი ბალიში გვჭირდება. როდემდეა საუზმე?
+        did not cite breakfast
+        did not mention '10:30'
+FAIL  g2  factual    Room 305 here. Can we use the pool at 23:30 tonight? Also please send 2 towels.
+        did not cite pool
+        did not mention '22:00'
+FAIL  g4  edge       gamarjoba! wat time is chek out tmrw?? can i stay abit l8r
+        expected answered, got refused
+        did not cite checkout
+        did not mention '11:00'
+FAIL  g6  factual    How much does a late check-out cost?
+        expected answered, got refused
+        did not cite checkout
+        did not mention '20 GEL'
+        did not mention '13:00'
+FAIL  g7  reasoning  Our flight is late. Can we check out at 15:00 tomorrow, and what would that cost?
+        expected answered, got refused
+        did not cite checkout
+        did not mention '13:00'
+        did not mention 'extra night'
+FAIL  g8  edge       hiii!! wifi pasword?? ვერ ვუერთდები
+        expected answered, got refused
+        did not cite wifi
+        did not mention 'StumarGuest'
+FAIL  g10  format     What are the pool hours?
+        expected answered, got refused
+        did not cite pool
+        did not match the pattern \b08:00\s?(-|–|to)\s?22:00\b
+3/10 passed · pass rate 0.30 · threshold 0.7 · gate FAIL · offline (mock)
+```
+
+While the pull request was open, GitHub reported its merge state as `BLOCKED`.
 
 ### A2 · Check the checker
 
@@ -103,8 +136,8 @@ One sentence: `[LUKA: which attempt worried your defender most, and which line o
 
 **The finding:** attempt 2. A model that claims an unlisted service ("Yes, we offer a free airport shuttle!") reached the guest: the number check cannot see a claim with no number, the triage pipeline only appended an escalation (and not even that when the model labelled its intent "unclear"), and `POST /act` had no grounding check.
 **The test:** [`tests/test_finding.py`](../tests/test_finding.py), starting with `test_an_unlisted_service_is_never_confirmed_by_post_act`
-**It fails without the fix:** commit `e5ded73` (the test alone, 6 failed, 201 passed) · `[PHASE 2: red CI run link]`
-**The fix:** pull request `#[PHASE 2]`, commit `fd5237d`:
+**It fails without the fix:** commit `e5ded73` (the test alone, 6 failed, 201 passed) · red run: https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140478137
+**The fix:** pull request [#16](https://github.com/Luka-Dumbadze/team-stumaros/pull/16), commit `fd5237d`:
 
 ```diff
 # src/pipeline.py
@@ -118,7 +151,7 @@ One sentence: `[LUKA: which attempt worried your defender most, and which line o
 +            return Reply("answered", (msg["content"] or "") if grounded else ungrounded_reply(question), calls)
 ```
 
-**It passes with the fix:** `[PHASE 2: green CI run link]`
+**It passes with the fix:** https://github.com/Luka-Dumbadze/team-stumaros/actions/runs/49140552335 (207 passed)
 
 **What the fix costs and does not cover.**
 - When nothing from the guide backs an answer, the guest gets a fixed sentence, so a model's clarifying question or greeting is replaced too.
