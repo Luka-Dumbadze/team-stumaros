@@ -23,6 +23,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
+from .guard import RULE, fence
 from .llm import complete_tools, make_client
 from .tools import Tool, ToolFailure, room_key, today, tools_for
 
@@ -85,7 +86,7 @@ def act(question: str, room: str | None = None, llm=None, session_id: str = "act
             return complete_tools(messages, schemas, client, request_id=request_id,
                                   attempt=next(attempts), session_id=session_id)
 
-    messages = [{"role": "system", "content": SYSTEM.format(today=today().isoformat())},
+    messages = [{"role": "system", "content": f"{SYSTEM.format(today=today().isoformat())}\n{RULE}"},
                 {"role": "user", "content": question}]
     calls: list[dict] = []
     for _ in range(MAX_ROUNDS):
@@ -99,9 +100,10 @@ def act(question: str, room: str | None = None, llm=None, session_id: str = "act
         for call in msg["tool_calls"]:
             outcome = call_tool(call, allowed, room)
             calls.append(outcome)
-            messages.append({"role": "tool", "tool_call_id": call["id"],
-                             "content": json.dumps(outcome.get("result") or {"error": outcome["error"]},
-                                                   ensure_ascii=False)})
+            # A result can carry words a guest typed (my_open_tasks), so it goes in fenced. Errors are our own.
+            content = (fence(json.dumps(outcome["result"], ensure_ascii=False)) if outcome.get("result")
+                       else json.dumps({"error": outcome["error"]}, ensure_ascii=False))
+            messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
     return Reply("stopped", STOPPED.format(n=MAX_ROUNDS), calls)
 
 

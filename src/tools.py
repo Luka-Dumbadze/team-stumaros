@@ -15,6 +15,7 @@ applies the AGENTS.md rule through prefilter.validate_room(). The model never su
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -127,6 +128,27 @@ def my_open_tasks(args: MyOpenTasks, room: str) -> OpenTasksResult:
                           "confirm their room number and the name on the booking with the front desk.")
     mine = [t.model_copy() for t in SERVICE_TASKS if t.room == room]
     return OpenTasksResult(room=room, tasks=mine)
+
+
+# ---------------------------------------------------------------- forget the guest (DELETE /guest/data)
+
+def forget_room(room: str) -> dict:
+    """Delete the room's open tasks and blank its words in logs/tools.jsonl. NOT a model tool: only the
+    guest's own DELETE request reaches it. The log keeps that a call happened, without text or room hash."""
+    from .act import tool_log  # lazy: act imports this module
+    deleted = sum(t.room == room for t in SERVICE_TASKS)
+    SERVICE_TASKS[:] = [t for t in SERVICE_TASKS if t.room != room]
+    log, redacted = tool_log(), 0
+    if log.exists():
+        lines = []
+        for line in log.read_text(encoding="utf-8").splitlines():
+            entry = json.loads(line)
+            if entry.get("room") == room_key(room):
+                entry.update(arguments="{}", room=None, error="redacted" if entry.get("error") else None)
+                redacted += 1
+            lines.append(json.dumps(entry, ensure_ascii=False))
+        log.write_text("".join(f"{x}\n" for x in lines), encoding="utf-8")
+    return {"tasks_deleted": deleted, "log_lines_redacted": redacted}
 
 
 # ---------------------------------------------------------------- the registry
