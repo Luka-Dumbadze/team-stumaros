@@ -216,3 +216,14 @@ Everything below is AI-drafted and **not yet reviewed by a teammate**. It goes t
 - **Decision:** committed to the PR branch for Luka's line-by-line review. Not merged.
 - **Not done yet:** the brief's red run (a throwaway branch that weakens the contract), the `hw2/Luka-Dumbadze/` write-up, and a live model or MCP host calling the tool. Branch protection is unavailable on a private free-plan repo (HTTP 403), so no run can block a merge yet.
 - **Cost:** no live API calls.
+
+### Entry 14 · Milestone 2 audit: golden gate, guard, red team (Luka-Dumbadze)
+- **Task:** `feat/milestone-2-audit`: ten golden questions with a judge and a CI step; `src/guard.py`, `DELETE /guest/data`; red-team script; one finding fixed; `docs/audit.md` draft.
+- **Delegated to:** Claude Code (Sonnet 5.5), from a written brief. The finding test was committed before its fix (`e5ded73`, then `fd5237d`).
+- **Came back wrong / judgement calls to review:**
+  - A golden pattern written by the agent matched "password is printed" and failed a correct answer; narrowed.
+  - `src/pipeline.py` and `src/act.py` changed: with no guide section (or no successful tool call) code writes the reply. This changes behaviour already signed off and needs a re-read.
+  - The Georgian sentences in `src/pipeline.py` were written by the agent and need a native read.
+  - The new delete endpoint trusts the `X-Room` header, so it can delete another room's requests (red-team attempt 6, open).
+- **Caught by:** `pytest -q tests` 207 passed; offline golden 9/10; reverting `fd5237d` makes `tests/test_finding.py` fail.
+- **Cost:** no live API calls (the agent's hook blocks `.env` access).
