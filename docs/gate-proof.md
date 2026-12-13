@@ -30,7 +30,7 @@ While the pull request was open, GitHub reported its merge state as `BLOCKED`.
 
 ## What the red run taught us
 
-[LUKA: two or three sentences. Which question caught the change, was it the one you expected, and did one you thought strong pass anyway?]
+Emptying `policy_sections` broke 7 of 10 cases (`g1`, `g2`, `g4`, `g6`, `g7`, `g8`, `g10`), dropping the pass rate from `0.90` to `0.30` and blocking PR #17. As expected, every factual, reasoning, and format question that depended on hotel rules failed (`g6` late checkout, `g10` pool hours). The interesting result was that `g3`, `g5`, and `g9` still passed with no guide context at all, because missing-room clarification and ungrounded refusals do not rely on policy text—proving that a blind refusal fallback can hide missing context unless the gate tests real guide answers.
 
 ## One failure the code checks could not see
 
